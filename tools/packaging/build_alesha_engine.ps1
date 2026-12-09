@@ -29,8 +29,23 @@ $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' `
     -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Visual Studio 2022 v143 C++ tools are missing' }
 $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
-$nativeEnvironment = & $env:ComSpec /d /s /c ('""{0}" >nul && set"' -f $vcvars)
-if ($LASTEXITCODE -ne 0) { throw 'vcvars64 failed' }
+# cmd's nested command quotes must reach CreateProcess unchanged. PowerShell 7
+# native argument escaping otherwise turns the first path into '""C:\Program'.
+$startInfo = [Diagnostics.ProcessStartInfo]::new()
+$startInfo.FileName = $env:ComSpec
+$startInfo.Arguments = '/d /s /c ""{0}" >nul && set"' -f $vcvars
+$startInfo.UseShellExecute = $false
+$startInfo.CreateNoWindow = $true
+$startInfo.RedirectStandardOutput = $true
+$startInfo.RedirectStandardError = $true
+$vcProcess = [Diagnostics.Process]::new()
+$vcProcess.StartInfo = $startInfo
+$null = $vcProcess.Start()
+$nativeEnvironment = $vcProcess.StandardOutput.ReadToEnd() -split '\r?\n'
+$vcError = $vcProcess.StandardError.ReadToEnd()
+$vcProcess.WaitForExit()
+if ($vcProcess.ExitCode -ne 0) { throw 'vcvars64 failed before importing the compiler environment' }
+$vcProcess.Dispose()
 foreach ($line in $nativeEnvironment) {
     $pair = $line -split '=', 2
     if ($pair.Length -eq 2 -and $pair[0] -match '^[A-Za-z_][A-Za-z0-9_()]*$') {
@@ -87,7 +102,7 @@ Copy-Item -LiteralPath "$visionBuild/bin/strata-vision.exe" -Destination "$Stage
 $env:ALESHAPRO_ENGINE_STAGE = (Resolve-Path -LiteralPath $StageDir).Path
 
 @'
-import json, os, re, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path('tools/packaging').resolve()))
 import package_engine
@@ -96,6 +111,13 @@ stage = Path(os.environ['ALESHAPRO_ENGINE_STAGE'])
 # Full package_engine CLI expects CUDA vision_archs for every CUDA package;
 # this reader is deliberately CPU-only, so retain truthful metadata here.
 package_engine._bundle_missing_libraries(stage, 'windows-x86_64', [], [], [])
+held = []
+for p in sorted(stage.rglob('*')):
+    if p.is_file():
+        with p.open('rb') as f:
+            digest = hashlib.file_digest(f, 'sha256').hexdigest()
+        held.append({'path': p.relative_to(stage).as_posix(), 'bytes': p.stat().st_size, 'sha256': digest})
+package_engine.lib_notices.ensure(stage, held, entrypoint='strata.exe', backend='cuda')
 version = re.search(r'project\([^)]*VERSION\s+([0-9.]+)', Path('engine/CMakeLists.txt').read_text()).group(1)
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 build = {'version': version, 'source': 'alesha-pro/Strata', 'commit': commit,
