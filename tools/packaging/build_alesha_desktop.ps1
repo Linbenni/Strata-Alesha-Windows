@@ -99,12 +99,24 @@ Get-ChildItem -LiteralPath $extractedHarness -Force | ForEach-Object { Copy-Item
 Invoke-Checked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'app/desktop/scripts/fetch-node.ps1', '-Dest', $nodeStage)
 Invoke-Checked $Python @('app/desktop/scripts/stage-control.py', '--out', $controlStage)
 Invoke-Checked $Python @('app/desktop/scripts/stage-control.py', '--out', $controlStage, '--check')
+$controlPython = Join-Path $controlStage 'python/python.exe'
+Invoke-Checked $controlPython @('terminal/tools/test_qwen4_gsq_catalog.py')
+Invoke-Checked $controlPython @('terminal/tools/test_setup_qwen4.py', 'GgufBuild')
 $bundledEngine = Empty-Stage (Join-Path $engineStage 'alesha-q4-sm86-cuda129')
 Get-ChildItem -LiteralPath $engine -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bundledEngine -Recurse -Force }
 Invoke-Checked $Python @('tools/packaging/package_engine.py', '--verify', $bundledEngine)
 Invoke-Checked 'npm.cmd' @('--prefix', 'app/host', 'ci')
 Invoke-Checked 'npm.cmd' @('--prefix', 'app/host', 'run', 'typecheck')
-Invoke-Checked 'node' @('--test', 'app/host/tests/bundled-engine.test.mjs', 'app/host/tests/alesha-model-reuse.test.mjs', 'app/host/tests/alesha-gsq-catalog.test.mjs')
+$hostTests = @(
+    'app/host/tests/bundled-engine.test.mjs',
+    'app/host/tests/platform-paths.test.mjs',
+    'app/host/tests/alesha-model-reuse.test.mjs',
+    'app/host/tests/alesha-gsq-catalog.test.mjs',
+    'app/host/tests/alesha-preferred-model.test.mjs',
+    'app/host/tests/qwen4-family.test.mjs',
+    'app/host/tests/qwen4-ram-reserve.test.mjs'
+)
+Invoke-Checked 'node' (@('--test') + $hostTests)
 Invoke-Checked 'npm.cmd' @('--prefix', 'app/host', 'run', 'build')
 Invoke-Checked 'npm.cmd' @('--prefix', 'app/desktop', 'ci')
 

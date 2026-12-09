@@ -1,18 +1,38 @@
 """The desktop's Control catalog recognizes the fork's existing GSQ model, without a GPU or download."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TERMINAL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TERMINAL))
 sys.path.insert(0, str(TERMINAL / "tools"))
 from strata_control import qwen4_family as F, qwen4_fit as FIT
-from strata_mcp import Strata
+from strata_mcp import Strata, Tools
 
 
 class GsqCatalog(unittest.TestCase):
+    def test_full_strata_models_response_is_json_serializable(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            env = {"STRATA_DATA_DIR": str(root / "models"), "STRATA_MODELS_DIR": str(root / "models"),
+                   "STRATA_COMPONENTS_DIR": str(root / "components"), "STRATA_STATE_DIR": str(root / "state"),
+                   "STRATA_SETTINGS_FILE": str(root / "app-settings.json"), "STRATA_INSTALL_DIR": str(root / "install")}
+            hardware = {"ram_gb": 256.0, "cpu": {"avx2": True}, "engine_vendor": "nvidia",
+                        "gpus": [{"index": 0, "name": "RTX 3080 Ti", "vendor": "nvidia", "vram_gb": 12.0, "arch": "86", "usable": True}]}
+            with mock.patch.dict(os.environ, env):
+                app = Strata(root=root / "install", src=TERMINAL)
+                with mock.patch.object(app, "hardware", return_value=hardware):
+                    result = Tools(app).strata_models()
+            json.dumps(result, allow_nan=False)
+            family = next(f for f in result["families"] if f["family"] == F.FAMILY)
+            row = next(s for s in family["sizes"] if s["id"] == F.model_key("GSQ-RCO-IQ3_XXS"))
+            self.assertEqual(row["model"], "GSQ-RCO-IQ3_XXS")
+            self.assertEqual(row["qwen4"]["mode"], "hybrid")
+
     def test_existing_snapshot_is_its_own_build_and_source(self):
         build = "GSQ-RCO-IQ3_XXS"
         self.assertIn(build, F.offered_builds("cuda"))
