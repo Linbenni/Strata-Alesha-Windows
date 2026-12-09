@@ -71,6 +71,7 @@ if (-not (Get-Command $SevenZip -ErrorAction SilentlyContinue)) {
 Invoke-Checked $Python @('--version')
 Invoke-Checked 'node' @('--version')
 Invoke-Checked 'cargo' @('--version')
+Invoke-Checked $Python @('tools/packaging/test_alesha_installer.py')
 Invoke-Checked $Python @('tools/packaging/package_engine.py', '--verify', $engine)
 $engineManifest = Get-Content -LiteralPath (Join-Path $engine 'engine-component.json') -Raw | ConvertFrom-Json
 if ($engineManifest.id -ne 'strata-q4-lite' -or $engineManifest.shape -ne 'q4_lite' -or
@@ -102,6 +103,7 @@ Invoke-Checked $Python @('app/desktop/scripts/stage-control.py', '--out', $contr
 $controlPython = Join-Path $controlStage 'python/python.exe'
 Invoke-Checked $controlPython @('terminal/tools/test_qwen4_gsq_catalog.py')
 Invoke-Checked $controlPython @('terminal/tools/test_setup_qwen4.py', 'GgufBuild')
+Invoke-Checked $controlPython @('-m', 'unittest', 'discover', '-s', 'terminal/tests/terminal', '-p', 'test_alesha_shape_engine.py', '-v')
 $bundledEngine = Empty-Stage (Join-Path $engineStage 'alesha-q4-sm86-cuda129')
 Get-ChildItem -LiteralPath $engine -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bundledEngine -Recurse -Force }
 Invoke-Checked $Python @('tools/packaging/package_engine.py', '--verify', $bundledEngine)

@@ -119,6 +119,32 @@ test('Qwen4 source hashes are verified before selection, and a damaged installed
   } finally { t.cleanup(); }
 });
 
+test('a rebuilt local bundle of the same version replaces the previous build only after the new hashes verify', async () => {
+  const t = setup();
+  try {
+    const general = makePackage(t.engine, '0.9.0', { body: 'keep-general-engine' });
+    const name = makeLocalQ4Package(t.bundle, '0.1.74', { build_id: 'old-commit' });
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'installed');
+    const shape = join(t.components, 'shapes', 'q4_lite'), installed = join(shape, 'engine', name);
+    const source = join(t.bundle, name), manifestPath = join(source, 'engine-component.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const replacement = Buffer.from('newly-compiled-fork-engine');
+    manifest.build_id = 'new-commit';
+    const entry = manifest.files.find(file => file.path === 'strata.exe');
+    entry.bytes = replacement.length; entry.sha256 = sha(replacement);
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(join(source, 'strata.exe'), Buffer.alloc(replacement.length, 'x'));
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'refused');
+    assert.equal(JSON.parse(readFileSync(join(installed, 'engine-component.json'), 'utf8')).build_id, 'old-commit', 'a bad new bundle preserves the valid previous build');
+    writeFileSync(join(source, 'strata.exe'), replacement);
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'repaired');
+    assert.deepEqual(readFileSync(join(installed, 'strata.exe')), replacement);
+    assert.equal(JSON.parse(readFileSync(join(installed, 'engine-component.json'), 'utf8')).build_id, 'new-commit');
+    assert.equal(JSON.parse(readFileSync(join(shape, '.updates', 'state.json'), 'utf8')).engine.pinned, name);
+    assert.equal(readFileSync(join(t.engine, general, 'strata.exe'), 'utf8'), 'keep-general-engine');
+  } finally { t.cleanup(); }
+});
+
 test('no engine installed: the bundled one is installed, hash-checked, with nothing left over', async () => {
   const t = setup();
   try {

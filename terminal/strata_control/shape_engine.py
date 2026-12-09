@@ -566,6 +566,25 @@ def ensure(shape: str, source: str, *, components: Path | None = None, hardware:
     without one the feed is always read.  ``progress(percent)``: the download of the package, for a screen with a bar (0.2.25: the launch's bar stayed at 0% for the whole download)."""
     from strata_control import acquisition, feed as feedmod, signing, updater
     components = Path(components) if components else ec.components_dir()
+    if os.environ.get("STRATA_ALESHA_FORK") == "1" and shape == "q4_lite":
+        # This independently compiled desktop explicitly selected its local bundle. A settings change must not replace
+        # that engine with a newer upstream release. Verify the actual selected package and its hardware fit before use.
+        try:
+            place = root(shape, components)
+            pinned = ec.pinned_folder(place)
+            if not isinstance(pinned, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", pinned):
+                raise ValueError("no local engine selection")
+            folder = ec.engine_dir(place) / pinned
+            candidate = ec.read_manifest(folder, component_id(shape))
+            if not candidate.local:
+                raise ValueError("the selected engine is not the local bundle")
+            chosen = find(shape, components, full=True, title=title)
+            if not chosen.local or chosen.root.resolve() != folder.resolve():
+                raise ValueError("the local bundle cannot run on this PC")
+            return chosen.exe
+        except (ec.EngineMissing, ec.ComponentProblem, OSError, ValueError):
+            emit("Strata Alesha's bundled Qwen4 engine is missing, damaged or incompatible with this PC. Reinstall Strata Alesha or use a compatible build.")
+            return None
     hw = hardware or updater.detect_hardware()
     have = newest_version(shape, components)
     name = shown(shape, title)

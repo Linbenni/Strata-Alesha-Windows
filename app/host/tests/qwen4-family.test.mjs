@@ -316,7 +316,7 @@ test('the strings of the Qwen4 panel are in all ten languages with the same plac
 
 test('Unsloth UD-Q4_K_XL (the default GGUF pick) sits after the three, is never the recommendation and keeps the same settings', async () => {
   assert.equal(QWEN4_GGUF_BUILD, 'UD-Q4_K_XL');
-  assert.deepEqual(QWEN4_ALL_BUILDS, ['Compact', 'Balanced', 'Ultra', 'UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL']);
+  assert.deepEqual(QWEN4_ALL_BUILDS, ['Compact', 'Balanced', 'Ultra', 'UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL', 'GSQ-RCO-IQ3_XXS']);
   assert.deepEqual(QWEN4_MODELS, ['Compact', 'Balanced', 'Ultra'], 'the three of Strata\'s own quantization are unchanged');
   for (const name of ['UD-Q4_K_XL', 'ud-q4_k_xl', 'qwen4-35b-a3b-ud-q4_k_xl']) assert.equal(isQwen4GgufBuild(name), true, name);
   for (const name of ['Ultra', 'compact', '', null, 'ud-q4_k_xl-x']) assert.equal(isQwen4GgufBuild(name), false, String(name));
@@ -598,11 +598,11 @@ test('the K/V format: one table in the Python, the server and the screens; only 
 });
 
 // the three Unsloth GGUF quants (owner 2026-12-04: "all quants able to be picked"): one flow, one table, every screen
-test('the six Unsloth GGUF quants: the Python table, the server and the screens agree, and each takes Loop, the draft layer, pictures and int8 K/V like UD-Q4_K_XL', async () => {
+test('the six Unsloth and the fork GSQ GGUF quants agree across Python, host and screens and keep the native settings', async () => {
   const family = py('qwen4_family.py'), fit = py('qwen4_fit.py');
   const screen = await bundle('./src/lib/qwen4');
   const pyBuilds = /GGUF_BUILDS = \(([^)]*)\)/.exec(family)[1].match(/"([\w-]+)"/g).map(w => w.replaceAll('"', ''));
-  assert.deepEqual(pyBuilds, ['UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL']);
+  assert.deepEqual(pyBuilds, ['UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL', 'GSQ-RCO-IQ3_XXS']);
   assert.deepEqual([...QWEN4_GGUF_BUILDS], pyBuilds, 'server/qwen4.mjs');
   assert.deepEqual([...screen.QWEN4_GGUF_BUILDS], pyBuilds, 'src/lib/qwen4.ts');
   assert.deepEqual(/GGUF_QUANT_NAMES = \(([^)]*)\)/.exec(fit)[1].match(/"([\w-]+)"/g).map(w => w.replaceAll('"', '')), pyBuilds, 'qwen4_fit.GGUF_QUANT_NAMES');
@@ -643,9 +643,9 @@ test('the six Unsloth GGUF quants: the Python table, the server and the screens 
   const { nativeCatalogModels, catalogVersionLabel } = await bundle('./src/lib/native-catalog');
   const make = (model, extra = {}) => ({ id: `qwen4-35b-a3b-${model.toLowerCase()}`, model, about: '', download_gb: 25, ram_needed_gb: 16, experts_gb: 10, on_this_pc: null, installed: false, images: true, ...extra });
   const group = nativeCatalogModels([{ family: 'qwen4-35b-a3b', title: 'Qwen Qwen4-35B-A3B', about: '', experimental: false, images: true,
-    sizes: [make('UD-Q8_K_XL', { format: 'gguf' }), make('UD-Q6_K_XL', { format: 'gguf' }), make('UD-Q5_K_XL', { format: 'gguf' }), make('UD-IQ3_XXS', { format: 'gguf' }), make('UD-IQ4_XS', { format: 'gguf' }), make('UD-Q4_K_XL', { format: 'gguf' }), make('Ultra'), make('Compact'), make('Balanced'), make('Mine', { custom: true, displayName: 'My Qwen4' })] }]).find(g => g.family === 'qwen4-35b-a3b');
-  assert.deepEqual(group.sizes.map(x => x.model), ['Compact', 'Balanced', 'Ultra', 'UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL', 'Mine']);
-  assert.deepEqual(group.sizes.slice(3, 9).map(catalogVersionLabel), ['UD-Q4_K_XL (Unsloth GGUF)', 'UD-IQ4_XS (Unsloth GGUF)', 'UD-IQ3_XXS (Unsloth GGUF)', 'UD-Q5_K_XL (Unsloth GGUF)', 'UD-Q6_K_XL (Unsloth GGUF)', 'UD-Q8_K_XL (Unsloth GGUF)']);
+    sizes: [make('GSQ-RCO-IQ3_XXS', { format: 'gguf' }), make('UD-Q8_K_XL', { format: 'gguf' }), make('UD-Q6_K_XL', { format: 'gguf' }), make('UD-Q5_K_XL', { format: 'gguf' }), make('UD-IQ3_XXS', { format: 'gguf' }), make('UD-IQ4_XS', { format: 'gguf' }), make('UD-Q4_K_XL', { format: 'gguf' }), make('Ultra'), make('Compact'), make('Balanced'), make('Mine', { custom: true, displayName: 'My Qwen4' })] }]).find(g => g.family === 'qwen4-35b-a3b');
+  assert.deepEqual(group.sizes.map(x => x.model), ['Compact', 'Balanced', 'Ultra', 'UD-Q4_K_XL', 'UD-IQ4_XS', 'UD-IQ3_XXS', 'UD-Q5_K_XL', 'UD-Q6_K_XL', 'UD-Q8_K_XL', 'GSQ-RCO-IQ3_XXS', 'Mine']);
+  assert.deepEqual(group.sizes.slice(3, 10).map(catalogVersionLabel), ['UD-Q4_K_XL (Unsloth GGUF)', 'UD-IQ4_XS (Unsloth GGUF)', 'UD-IQ3_XXS (Unsloth GGUF)', 'UD-Q5_K_XL (Unsloth GGUF)', 'UD-Q6_K_XL (Unsloth GGUF)', 'UD-Q8_K_XL (Unsloth GGUF)', 'GSQ-RCO-IQ3_XXS (alesha-pro GGUF)']);
   // none of them is recommended, and none has a PLE choice of its own (shard 2 holds the table)
   const models = src('src/components/NativeModels.tsx');
   assert.match(models, /isQwen4GgufBuild/);

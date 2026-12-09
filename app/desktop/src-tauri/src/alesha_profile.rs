@@ -34,6 +34,10 @@ pub fn initialize() {
     ];
     for (name, value) in settings { std::env::set_var(name, value); }
     std::env::set_var("STRATA_ALESHA_FORK", "1");
+    // Upstream's repair scans legacy official-profile locations as well; this fork owns only its new folders.
+    std::env::set_var("STRATA_NO_REPAIR_ACCESS", "1");
+    std::env::remove_var("STRATA_SHELL_BRIDGE");
+    std::env::remove_var("STRATA_SHELL_TOKEN");
     if let Some(shared) = shared { std::env::set_var("STRATA_ALESHA_SHARED_ROOT", shared); }
 }
 

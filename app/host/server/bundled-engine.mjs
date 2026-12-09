@@ -275,7 +275,9 @@ export async function installBundledEngine({ bundleDir, components, platform = n
       let repair = false;
       if (newestInstalled && compareVersions(newestInstalled.version, manifest.version) >= 0) {
         // an engine of the same version or newer is already there; only a damaged copy of this very package is put right
-        if (sameFolder && !(await packageIsWhole(join(engineRoot, name), sameFolder, { deep: manifest.id === Q4_COMPONENT }))) repair = true;
+        const refreshLocal = manifest.id === Q4_COMPONENT && sameFolder
+          && compareVersions(newestInstalled.version, manifest.version) === 0 && sameFolder.build_id !== manifest.build_id;
+        if (refreshLocal || sameFolder && !(await packageIsWhole(join(engineRoot, name), sameFolder, { deep: manifest.id === Q4_COMPONENT }))) repair = true;
         else {
           // A verified local bundle is an explicit choice of this fork's engine. Recover its selection on a second launch too,
           // but never select the older bundle over a newer installed build or trust a same-size file without hashing it.

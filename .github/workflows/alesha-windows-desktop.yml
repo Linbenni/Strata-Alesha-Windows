@@ -47,6 +47,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native integration tests failed' }
           node --check app/host/server/index.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Host syntax check failed' }
+      - name: Check the desktop UI before waiting for CUDA compilation
+        run: |
+          npm.cmd --prefix app/host ci
+          if ($LASTEXITCODE -ne 0) { throw 'UI dependencies failed' }
+          npm.cmd --prefix app/host run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'UI typecheck failed' }
+          node --test app/host/tests/bundled-engine.test.mjs app/host/tests/platform-paths.test.mjs app/host/tests/alesha-model-reuse.test.mjs app/host/tests/alesha-gsq-catalog.test.mjs app/host/tests/alesha-preferred-model.test.mjs app/host/tests/qwen4-family.test.mjs app/host/tests/qwen4-ram-reserve.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'UI native controls failed' }
       - name: Select and wait for the real compiled engine
         id: engine
         env:
