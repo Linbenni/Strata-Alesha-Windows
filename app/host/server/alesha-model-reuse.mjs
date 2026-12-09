@@ -6,6 +6,19 @@ const CONFIG_NAME = `strata-${ALESHA_GSQ_MODEL}.json`;
 const readJson = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const inside = (root, path) => { const rel = relative(root, path); return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)); };
 
+/** Read Control's shape-local selection. This is read-only; the selected engine is verified again by Control when loaded. */
+export function pinnedAleshaEngineDirectory(components) {
+  if (typeof components !== 'string' || !isAbsolute(components)) return null;
+  try {
+    const shape = join(components, 'shapes', 'q4_lite');
+    const pinned = readJson(join(shape, '.updates', 'state.json')).engine?.pinned;
+    if (typeof pinned !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/.test(pinned)) return null;
+    const store = realpathSync(join(shape, 'engine')), directory = realpathSync(join(store, pinned));
+    if (!inside(store, directory) || !statSync(join(directory, 'strata.exe')).isFile()) return null;
+    return directory;
+  } catch { return null; }
+}
+
 /** Import only the model configuration into the fork's isolated profile. All weights stay in place.
  * The caller supplies installation paths; this module never starts a model or edits the source profile.
  */

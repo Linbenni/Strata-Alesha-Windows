@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installBundledEngine, removeVerifiedBundle, cleanupAfterInstall, compareVersions, wrongMakeNotice } from '../server/bundled-engine.mjs';
+import { pinnedAleshaEngineDirectory } from '../server/alesha-model-reuse.mjs';
 
 // the make of card is read from this computer unless a test names it; the existing tests are written for an NVIDIA PC
 process.env.STRATA_ENGINE_BACKEND = 'cuda';
@@ -25,6 +26,9 @@ function makeLocalQ4Package(root, version, overrides = {}) {
   const name = makePackage(root, version, { body: 'alesha-' + version });
   const path = join(root, name, 'engine-component.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  const vision = Buffer.from('cpu-vision-fixture');
+  writeFileSync(join(root, name, 'strata-vision.exe'), vision);
+  manifest.files.push({ path: 'strata-vision.exe', bytes: vision.length, sha256: sha(vision) });
   Object.assign(manifest, { id: 'strata-q4-lite', name: 'strata-q4-lite', shape: 'q4_lite', local: true, build_id: 'alesha-test-commit' }, overrides);
   writeFileSync(path, JSON.stringify(manifest));
   return name;
@@ -55,9 +59,25 @@ test('the local Qwen4 bundle installs and selects only its own shape component, 
     assert.deepEqual(readdirSync(t.engine), [general]);
     assert.equal(JSON.parse(readFileSync(join(shape, '.updates', 'state.json'), 'utf8')).engine.pinned, name,
       'Control resolves component:strata-q4-lite from this explicit local selection');
+    const selected = pinnedAleshaEngineDirectory(t.components);
+    assert.equal(selected, result.folder, 'the model-reuse bootstrap finds the actual selection created by bundled-engine');
+    assert.equal(readFileSync(join(selected, 'strata-vision.exe'), 'utf8'), 'cpu-vision-fixture', 'the same directory supplies the fork CPU vision reader');
     assert.equal((await removeVerifiedBundle({ bundleDir: t.bundle, components: t.components })).removed, true);
     assert.equal(existsSync(join(t.bundle, name)), false);
     assert.equal(readFileSync(join(shape, 'engine', name, 'strata.exe'), 'utf8'), 'alesha-0.1.77');
+  } finally { t.cleanup(); }
+});
+
+test('the Alesha engine bootstrap refuses paths and a pin without its engine executable', () => {
+  const t = setup();
+  try {
+    assert.equal(pinnedAleshaEngineDirectory(t.components), null);
+    const updates = join(t.components, 'shapes', 'q4_lite', '.updates');
+    mkdirSync(updates, { recursive: true });
+    for (const pinned of ['..', '../escape', 'nested/folder', 'C:\\escape', 'missing-engine']) {
+      writeFileSync(join(updates, 'state.json'), JSON.stringify({ engine: { pinned } }));
+      assert.equal(pinnedAleshaEngineDirectory(t.components), null);
+    }
   } finally { t.cleanup(); }
 });
 
