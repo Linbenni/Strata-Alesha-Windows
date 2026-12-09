@@ -2,10 +2,13 @@
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from strata_control import engine_component as ec, feed, shape_engine, updater
 from strata_control.targets import host_platform
