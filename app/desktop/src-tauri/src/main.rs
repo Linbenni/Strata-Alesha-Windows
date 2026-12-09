@@ -39,6 +39,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod updater;
 mod desktoplog;
+#[cfg(windows)]
+mod alesha_profile;
 mod identity;
 mod recovery;
 mod shell;
@@ -311,7 +313,7 @@ fn pick_port() -> Result<u16, String> {
 /// theme, text size, language and the chat list belongs to that origin, so a port that changed on every launch lost all
 /// of it. The preferred port is fixed; only when something else holds it does the app fall back to a free one (and that
 /// launch starts with empty storage, as before).
-const PREFERRED_PORT: u16 = 47831;
+const PREFERRED_PORT: u16 = 47931;
 
 /// Set when the port the person (or the app) wanted was busy: "busy:<wanted>:<used>" (or "reserved:<wanted>:<used>" when nothing listens on it:
 /// the system keeps it back, #7244). The host gets it as STRATA_PORT_NOTICE and tells the
@@ -976,6 +978,8 @@ fn write_self_test_report(path: &str, steps: Vec<(String, bool, String)>, error:
 }
 
 fn main() {
+    #[cfg(windows)]
+    alesha_profile::initialize();
     // ------------------------------------------------------------------ self-test
     //
     // `Strata.app/Contents/MacOS/strata-desktop --self-test[=path]` starts the App Host from the

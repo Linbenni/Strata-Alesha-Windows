@@ -46,7 +46,7 @@ function AppShell() {
         useStore((s) => s.engine?.engine.version),
     );
     const appVersion = appVersionLabel(setup?.app.version, nativeVer || null);
-    const windowTitle = formatWindowTitle(appVersion, engineVersion);
+    const windowTitle = formatWindowTitle(appVersion, engineVersion).replace(/^Strata\b/, 'Strata Alesha');
     useEffect(() => {
         document.title = windowTitle;
         void api.post('/api/shell/title', { title: windowTitle }).catch(() => undefined);

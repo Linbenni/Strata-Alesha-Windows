@@ -11,6 +11,11 @@ from strata_control import paths, runtime
 
 
 class StatePaths(unittest.TestCase):
+    def test_explicit_fork_state_is_isolated_from_official_state(self):
+        env = {"STRATA_STATE_DIR": "D:/fork/state", "LOCALAPPDATA": "C:/official"}
+        self.assertEqual(paths.state_base(env, windows=True), Path("D:/fork/state"))
+        self.assertEqual(paths.state_base(env, windows=False), Path("D:/fork/state"))
+
     def test_windows_uses_localappdata(self):
         env = {"LOCALAPPDATA": "C:\\Users\\me\\AppData\\Local", "XDG_STATE_HOME": "/ignored"}
         self.assertEqual(paths.state_base(env, windows=True, home=Path("C:\\Users\\other")),

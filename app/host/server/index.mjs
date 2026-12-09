@@ -91,6 +91,7 @@ import { createNativeControl } from './native-control.mjs';
 import { createDownloads } from './downloads.mjs';
 import { nativeUnloadPlan } from './storage-check.mjs';
 import { installBundledEngine, cleanupAfterInstall } from './bundled-engine.mjs';
+import { reuseAleshaModel } from './alesha-model-reuse.mjs';
 import { systemLocale } from './region.mjs';
 import { createShellNotifier, DEFAULT_PORT, parsePortNotice, readShellPrefs, writeShellPrefs } from './shell-prefs.mjs';
 import { findControl, createControl, componentsDirectory } from './control-runtime.mjs';
@@ -196,6 +197,30 @@ if (control) {
   };
 }
 const fileDownloads=createDownloads({control});
+// The independently installed fork adopts only a run config; shared weights remain where the person put them.
+if (control && process.env.STRATA_ALESHA_FORK === '1') {
+  await bundledEngine;
+  const shapeRoot = join(componentsDirectory(), 'shapes', 'q4_lite', 'engine');
+  let engineDirectory;
+  try {
+    const pinned = JSON.parse(readFileSync(join(shapeRoot, '.updates', 'state.json'), 'utf8')).engine?.pinned;
+    if (typeof pinned === 'string' && /^[\w.+-]+$/.test(pinned)) engineDirectory = join(shapeRoot, pinned);
+  } catch { /* The ordinary model page reports an unavailable engine. */ }
+  const reused = reuseAleshaModel({
+    sharedRoot: process.env.STRATA_ALESHA_SHARED_ROOT,
+    installDir: process.env.STRATA_INSTALL_DIR,
+    controlDir: CONTROL.dir,
+    dataDirectory: store.DATA_DIR,
+    modelsDirectory: store.MODELS_DIR,
+    settingsFile: process.env.STRATA_SETTINGS_FILE,
+    engineDirectory,
+  });
+  if (reused.imported) {
+    store.update({ setup: { ...store.get().setup, complete: true, flowVersion: 2, step: 4 },
+      current: null, loaded: null });
+    console.log(`[strata-alesha] Existing GSQ model registered; ${reused.sharedAssets} assets stay in place. Load it from Models.`);
+  }
+}
 const native=createNativeControl({control,beforeUpdate:()=>agent.prepareForUpdate(),afterUpdate:()=>agent.resumeAfterUpdate(),ready:bundledEngine,appUpdater,hardwareProbe:()=>(hardware.cachedHardware()?.gpus??[]).map((g,n)=>({index:g.index??n,vram_gb:g.vramGb})),directory:store.DATA_DIR,modelsDirectory:()=>store.MODELS_DIR,nativeDataDirectory:store.nativeDataDirectory,beforeLoad:async()=>{if(models.REAL&&models.library().loaded){if(serving.state().requests.some(r=>runtimeModels.state().instances.some(i=>i.id===r.instanceId)&&["queued","generating"].includes(r.state)))throw new Error("Finish requests before switching engines.");await models.unload();runtimeState();}},requests:()=>serving.state().requests,changed:value=>hub.send('native',value)});
 /* The agent: chats become DeepSeek Harness sessions when that component is installed. It is a separate
    pinned component (STRATA_HARNESS_DIR), not part of this host, so its absence is a visible capability

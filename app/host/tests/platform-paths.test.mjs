@@ -20,6 +20,9 @@ test('without LOCALAPPDATA, Windows falls back to the profile folder', () => {
 });
 
 test('explicit directories win on every platform', () => {
+  assert.equal(stateRoot({ STRATA_STATE_DIR: 'D:\\fork-state', LOCALAPPDATA: 'C:\\official' }, 'win32'), 'D:\\fork-state');
+  assert.equal(tuningDir({ STRATA_STATE_DIR: 'D:\\fork-state' }, 'win32'), 'D:\\fork-state\\tuning');
+  assert.equal(timeSkipDir({ STRATA_STATE_DIR: '/fork-state' }, 'linux'), '/fork-state/time-skip');
   assert.equal(tuningDir({ STRATA_TUNE_DIR: 'D:\\tune' }, 'win32'), 'D:\\tune');
   assert.equal(timeSkipDir({ STRATA_TIMESKIP_DIR: '/t/ts' }, 'linux'), '/t/ts');
 });

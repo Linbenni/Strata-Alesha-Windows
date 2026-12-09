@@ -555,6 +555,7 @@ BUILD_ABOUT = {
     "UD-Q5_K_XL": "Unsloth's UD-Q5_K_XL GGUF of the model (community-supported); prepared for the engine at install",
     "UD-Q6_K_XL": "Unsloth's UD-Q6_K_XL GGUF of the model (community-supported); prepared for the engine at install",
     "UD-Q8_K_XL": "Unsloth's UD-Q8_K_XL GGUF of the model (community-supported); prepared for the engine at install",
+    "GSQ-RCO-IQ3_XXS": "GSQ-RCO IQ3_XXS from alesha-pro's turnkey GGUF pack; reuses existing prepared model files",
     "Compact": "the smallest build: for a 12 to 16 GB graphics card, or a Mac or PC with limited memory",
     "Balanced": "the middle build: for a 24 GB graphics card",
     "Ultra": "the best quality: for a card of 32 GB or more",
@@ -565,7 +566,7 @@ BUILD_ABOUT = {
 #: ONE table.  The files: the model in two shards (shard 2 holds the PLE table, per_layer_token_embd 11.5 GB IQ4_NL, which the engine reads with --ple-gguf), the MTP sidecar
 #: MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (setup builds the engine's rt file from it with tools/mtp_qwen4_rt.py) and mmproj-BF16.gguf for pictures.  Install runs tools/qwen4_split_gguf.py (it writes a
 #: 40-block trunk view, trunk40.gguf) and then iq_pack.  Engine argv: --native trunk40.gguf --native-dense-gguf trunk40.gguf --ple-gguf <shard 2>, plus --mtp <rt> --spec 4.
-GGUF_BUILDS = ("UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL")      # Unsloth's quants (owner 2026-12-04: "all quants able to be picked"; 0.2.27: "Q5, Q6, Q8 so people have a choice"); the first is the default pick
+GGUF_BUILDS = ("UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "GSQ-RCO-IQ3_XXS")      # The first remains the default; the fork's published GSQ build is also available in the desktop catalog.
 GGUF_BUILD = "UD-Q4_K_XL"                                     # the default GGUF build (the old single name: every caller that names no quant means this one)
 GGUF_TITLE = "UD-Q4_K_XL (Unsloth GGUF)"
 ALL_BUILDS = BUILDS + GGUF_BUILDS
@@ -589,6 +590,12 @@ GGUF_QUANTS = {
                    "shard1": ("Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf", 30_450_999_392, "078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d")},
     "UD-Q8_K_XL": {"title": "UD-Q8_K_XL (Unsloth GGUF)", "hint": "the highest quality Unsloth publishes", "top1": 0.9797, "kl": 0.0120, "vram_min_gib": 60.0, "extra_gb": 44.5, "trunk_view": 38_811_802_752, "pack": 3_629_897_138, "ple": "Q8_0",
                    "shard1": ("Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf", 40_530_169_952, "fd55f4db710a8b485d1cbc9fdf251e3e66291c23b97c7215cd97f327687fa9c7")},
+    # The fork's turnkey snapshot, including the original embedded draft block. Existing mapped files stay valid.
+    "GSQ-RCO-IQ3_XXS": {"title": "GSQ-RCO-IQ3_XXS (alesha-pro GGUF)", "hint": "GSQ-RCO with the fork's runtime control vector", "top1": None, "kl": None,
+                        "vram_min_gib": 16.0, "extra_gb": 17.5, "trunk_view": 15_051_128_128, "pack": 1_868_714_496, "ple": "IQ4_NL",
+                        "repo": "alesha-pro/Qwen4-35B-A3B-GSQ-RCO-Uncensored-GGUF", "revision": "59f77ab10d7e4ff89294806b0c9d2ca3ab705487",
+                        "remote": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+                        "shard1": ("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15_537_914_144, "187f5736fdbb6e5a9446ac3b84f3f161a5c031fb29ebd0d413d62b7ed3d5457d")},
 }
 #: THE PLE table shards (shard 2 of the Unsloth GGUFs), by the table's type: key -> (local name, bytes, sha256 = the HF LFS oid, the repo path).  IQ4_NL is the old shard 2 of the Q2-Q4 quants (the name it always had, so an
 #: existing UD-Q4_K_XL install is complete); the Q5_1 table is the Q5_K_{S,M,XL} one and the Q8_0 table the Q6_K / Q6_K_XL / Q8_K_XL / Q8_0 one.  Byte-identical across the quants that share a type: one local name,
@@ -849,9 +856,17 @@ def gguf_remote(build=None) -> dict:
     """role -> the path of the file in the repo, for one quant (shard 2 is the same bytes in every folder of the same PLE type: one fetch)."""
     q = _quant(build)
     out = dict(GGUF_REMOTE)
-    out["shard1"] = q + "/" + gguf_files(q)["shard1"][0]
+    out["shard1"] = GGUF_QUANTS[q].get("remote") or q + "/" + gguf_files(q)["shard1"][0]
     out["shard2"] = GGUF_PLE_SHARDS[gguf_ple_kind(q)][3]
     return out
+
+
+def gguf_source(build=None, role="shard1") -> tuple[str, str]:
+    """The selected model's source for shard 1; shared companion files keep their existing source."""
+    row = GGUF_QUANTS[_quant(build)]
+    if role == "shard1" and row.get("repo"):
+        return row["repo"], row.get("revision") or "main"
+    return GGUF_REPO, GGUF_REVISION
 
 
 def gguf_pack_name(build=None) -> str:
@@ -870,6 +885,8 @@ def gguf_title(build=None) -> str:
 
 def gguf_about(build=None) -> str:
     q = _quant(build)
+    if q == "GSQ-RCO-IQ3_XXS":
+        return "GSQ-RCO IQ3_XXS from alesha-pro's turnkey GGUF pack; the existing prepared model and companion files can be reused"
     return f"Unsloth's {q} GGUF of the model, community-supported (the same engine reads it); setup prepares it for the engine, which takes a few minutes"
 
 

@@ -21,6 +21,14 @@ function makePackage(root, version, { body = 'engine-' + version, backend = 'cud
     files: Object.entries(files).map(([path, data]) => ({ path, sha256: sha(data), bytes: data.length })), signature: null }));
   return name;
 }
+function makeLocalQ4Package(root, version, overrides = {}) {
+  const name = makePackage(root, version, { body: 'alesha-' + version });
+  const path = join(root, name, 'engine-component.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  Object.assign(manifest, { id: 'strata-q4-lite', name: 'strata-q4-lite', shape: 'q4_lite', local: true, build_id: 'alesha-test-commit' }, overrides);
+  writeFileSync(path, JSON.stringify(manifest));
+  return name;
+}
 const setup = () => {
   const base = mkdtempSync(join(tmpdir(), 'st-bundled-engine-'));
   const bundle = join(base, 'engine-bundle'), components = join(base, 'components');
@@ -32,6 +40,63 @@ test('versions compare by number, not text', () => {
   assert.equal(compareVersions('0.1.45', '0.1.9'), 1);
   assert.equal(compareVersions('0.1.45', '0.1.45.1'), -1);
   assert.equal(compareVersions('0.1.45', '0.1.45'), 0);
+});
+
+test('the local Qwen4 bundle installs and selects only its own shape component, beside the general engine', async () => {
+  const t = setup();
+  try {
+    const general = makePackage(t.engine, '0.9.0', { body: 'existing-general' });
+    const name = makeLocalQ4Package(t.bundle, '0.1.77');
+    const shape = join(t.components, 'shapes', 'q4_lite');
+    const result = await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null });
+    assert.equal(result.action, 'installed');
+    assert.equal(result.folder, join(shape, 'engine', name));
+    assert.equal(readFileSync(join(t.engine, general, 'strata.exe'), 'utf8'), 'existing-general');
+    assert.deepEqual(readdirSync(t.engine), [general]);
+    assert.equal(JSON.parse(readFileSync(join(shape, '.updates', 'state.json'), 'utf8')).engine.pinned, name,
+      'Control resolves component:strata-q4-lite from this explicit local selection');
+    assert.equal((await removeVerifiedBundle({ bundleDir: t.bundle, components: t.components })).removed, true);
+    assert.equal(existsSync(join(t.bundle, name)), false);
+    assert.equal(readFileSync(join(shape, 'engine', name, 'strata.exe'), 'utf8'), 'alesha-0.1.77');
+  } finally { t.cleanup(); }
+});
+
+test('Qwen4 bundles require the exact local Windows CUDA shape manifest and a listed entrypoint', async () => {
+  for (const overrides of [
+    { shape: '../q4_lite' }, { id: 'strata-another-shape' }, { name: 'strata-engine' }, { local: false },
+    { schema_version: 1 }, { platform: 'linux-x86_64' }, { backend: 'hip' }, { build_id: '' },
+    { archs: [] }, { signature: { alg: 'unknown', value: 'unverified' } }, { entrypoint: 'missing.exe' },
+    { files: [{ path: '../strata.exe', bytes: 1, sha256: '0'.repeat(64) }] },
+  ]) {
+    const t = setup();
+    try {
+      makeLocalQ4Package(t.bundle, '0.1.77', overrides);
+      const result = await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null });
+      assert.equal(result.action, 'none', JSON.stringify(overrides));
+      assert.deepEqual(readdirSync(t.components), [], 'a rejected manifest writes no component or selection');
+    } finally { t.cleanup(); }
+  }
+});
+
+test('Qwen4 source hashes are verified before selection, and a damaged installed local engine is repaired', async () => {
+  const t = setup();
+  try {
+    const name = makeLocalQ4Package(t.bundle, '0.1.77');
+    const source = join(t.bundle, name, 'strata.exe'), good = readFileSync(source);
+    const shape = join(t.components, 'shapes', 'q4_lite');
+    writeFileSync(source, Buffer.alloc(good.length, 'x'));
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'refused');
+    assert.equal(existsSync(shape), false);
+    writeFileSync(source, good);
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'installed');
+    const target = join(shape, 'engine', name, 'strata.exe');
+    writeFileSync(target, Buffer.alloc(good.length, 'x'));
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'repaired');
+    assert.deepEqual(readFileSync(target), good);
+    rmSync(join(shape, '.updates', 'state.json'));
+    assert.equal((await installBundledEngine({ bundleDir: t.bundle, components: t.components, driver: null })).action, 'kept');
+    assert.equal(JSON.parse(readFileSync(join(shape, '.updates', 'state.json'), 'utf8')).engine.pinned, name);
+  } finally { t.cleanup(); }
 });
 
 test('no engine installed: the bundled one is installed, hash-checked, with nothing left over', async () => {

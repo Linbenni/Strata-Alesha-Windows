@@ -3,7 +3,8 @@
  * packaging/package_engine.py writes: engine-component.json, schema 2, SHA-256 and size for every file).
  *
  * On start, when this PC has no engine package for the bundle's platform and backend, or only an older one, the bundled
- * package is checked against its own manifest and copied into the normal components folder (<components>/engine/<folder>),
+ * package is checked against its own manifest and copied into its component folder (<components>/engine/<folder>, or
+ * <components>/shapes/q4_lite/engine/<folder> for this fork's local Windows Qwen4 engine),
  * where Control and the "engine comes with the model" flow find it like any other installed engine. Nothing is downloaded.
  * An installed engine of the same version or newer is never touched; a damaged copy of the very same package is repaired.
  * The copy is made under a hidden temporary name and renamed into place, so an interrupted run leaves nothing half-installed
@@ -11,11 +12,43 @@
  */
 import { constants as fsConstants, createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve, sep } from 'node:path';
 
 const MANIFEST = 'engine-component.json';
+const Q4_COMPONENT = 'strata-q4-lite';
+
+// This installer adds only its own Windows CUDA Qwen4 build, not an arbitrary model-shape component. A local manifest is
+// deliberately unsigned; Control will use it only after the verified bundle has selected it in the shape's own store.
+function isLocalQ4Manifest(data) {
+  if (data.id !== Q4_COMPONENT || data.name !== Q4_COMPONENT || data.shape !== 'q4_lite'
+    || data.schema_version !== 2 || data.platform !== 'windows-x86_64' || data.backend !== 'cuda'
+    || data.local !== true || data.signature !== null || data.entrypoint !== 'strata.exe'
+    || typeof data.build_id !== 'string' || !data.build_id.trim()
+    || !Array.isArray(data.archs) || !data.archs.length || !data.archs.every(a => typeof a === 'string' && a)) return false;
+  const paths = data.files.map(item => plainRelative(item?.path));
+  return paths.every(Boolean) && new Set(paths).size === paths.length && paths.includes(data.entrypoint)
+    && data.files.every(item => /^[0-9a-f]{64}$/i.test(String(item.sha256 ?? '')) && Number.isInteger(item.bytes) && item.bytes >= 0);
+}
+
+const componentStore = (components, manifest) => manifest.id === Q4_COMPONENT
+  ? join(components, 'shapes', 'q4_lite', 'engine') : join(components, 'engine');
+
+async function selectLocalQ4(engineRoot, name) {
+  const updates = join(dirname(engineRoot), '.updates');
+  await mkdir(updates, { recursive: true });
+  const path = join(updates, 'state.json'), temp = join(updates, `.bundle-pin-${process.pid}.tmp`);
+  let state = {};
+  try { state = JSON.parse(await readFile(path, 'utf8')); } catch { /* first launch, or an unreadable old selection */ }
+  if (!state || typeof state !== 'object' || Array.isArray(state)) state = {};
+  const engine = state.engine && typeof state.engine === 'object' && !Array.isArray(state.engine) ? state.engine : {};
+  state = { ...state, schema_version: 1, engine: { ...engine, pinned: name } };
+  try {
+    await writeFile(temp, JSON.stringify(state, null, 1) + '\n', { mode: 0o600 });
+    await rename(temp, path);
+  } finally { await rm(temp, { force: true }).catch(() => {}); }
+}
 
 const versionKey = value => String(value ?? '').split('.').map(part => Number.parseInt(part, 10) || 0);
 export function compareVersions(a, b) {
@@ -27,8 +60,10 @@ export function compareVersions(a, b) {
 async function readManifest(folder) {
   try {
     const data = JSON.parse((await readFile(join(folder, MANIFEST), 'utf8')).replace(/^﻿/, ''));
-    if (!data || data.id !== 'strata-engine' || typeof data.version !== 'string' || typeof data.platform !== 'string' || typeof data.backend !== 'string') return null;
+    if (!data || !['strata-engine', Q4_COMPONENT].includes(data.id) || typeof data.version !== 'string' || typeof data.platform !== 'string' || typeof data.backend !== 'string') return null;
     if (!Array.isArray(data.files) || !data.files.length || typeof data.entrypoint !== 'string') return null;
+    if (data.id === Q4_COMPONENT && !isLocalQ4Manifest(data)) return null;
+    if (data.id === 'strata-engine' && data.shape) return null;
     return data;
   } catch { return null; }
 }
@@ -145,7 +180,7 @@ export function wrongMakeNotice(manifest, here) {
 }
 
 /** One engine can ship as several builds of the same backend (CUDA 13 and CUDA 12 differ in the oldest driver they run on). */
-const variantOf = manifest => `${manifest.platform}/${manifest.backend}/${manifest.min_driver?.nvidia ?? ''}`;
+const variantOf = manifest => `${manifest.id}/${manifest.shape ?? ''}/${manifest.platform}/${manifest.backend}/${manifest.min_driver?.nvidia ?? ''}`;
 
 /** Copy a file, using APFS copy-on-write cloning (`COPYFILE_FICLONE`) on macOS when supported and falling back to a plain copy. */
 export async function cloneOrCopyFile(src, dest, { platform = process.platform, copy = copyFile } = {}) {
@@ -218,10 +253,10 @@ export async function installBundledEngine({ bundleDir, components, platform = n
     }
     // the newest bundled package of each platform/backend/driver requirement
     packages.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version));
-    const engineRoot = join(components, 'engine');
     let last = { action: 'none' };
     const done = new Set();
     for (const { name, manifest } of packages) {
+      const engineRoot = componentStore(components, manifest);
       const key = variantOf(manifest);
       if (done.has(key)) continue;
       done.add(key);
@@ -240,8 +275,15 @@ export async function installBundledEngine({ bundleDir, components, platform = n
       let repair = false;
       if (newestInstalled && compareVersions(newestInstalled.version, manifest.version) >= 0) {
         // an engine of the same version or newer is already there; only a damaged copy of this very package is put right
-        if (sameFolder && !(await packageIsWhole(join(engineRoot, name), sameFolder))) repair = true;
-        else { last = { action: 'kept', version: newestInstalled.version }; continue; }
+        if (sameFolder && !(await packageIsWhole(join(engineRoot, name), sameFolder, { deep: manifest.id === Q4_COMPONENT }))) repair = true;
+        else {
+          // A verified local bundle is an explicit choice of this fork's engine. Recover its selection on a second launch too,
+          // but never select the older bundle over a newer installed build or trust a same-size file without hashing it.
+          if (manifest.id === Q4_COMPONENT && sameFolder && sameFolder.build_id === manifest.build_id
+            && compareVersions(newestInstalled.version, manifest.version) === 0
+            && await packageIsWhole(join(engineRoot, name), manifest, { deep: true })) await selectLocalQ4(engineRoot, name);
+          last = { action: 'kept', version: newestInstalled.version }; continue;
+        }
       }
       const source = join(bundleDir, name);
       if (!(await packageIsWhole(source, manifest, { deep: true }))) {
@@ -271,6 +313,7 @@ export async function installBundledEngine({ bundleDir, components, platform = n
         log(`bundled engine ${name}: ${last.reason}`);
         continue;
       }
+      if (manifest.id === Q4_COMPONENT) await selectLocalQ4(engineRoot, name);
       last = { action: repair ? 'repaired' : 'installed', folder: join(engineRoot, name), version: manifest.version };
       log(`bundled engine ${name}: ${last.action}`);
     }
@@ -299,14 +342,15 @@ export async function removeVerifiedBundle({ bundleDir, components, log = () => 
       packages.push({ folder, manifest, name: entry.name });
     }
     if (!packages.length) return { removed: false, reason: 'nothing in the bundle' };
-    const store = join(components, 'engine');
-    const stored = existsSync(store) ? (await readdir(store, { withFileTypes: true })).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => join(store, e.name)) : [];
     for (const pkg of packages) {
       if (!pkg.manifest) return keepBundle(log, `${pkg.name} has no readable manifest`);
+      const store = componentStore(components, pkg.manifest);
+      const stored = existsSync(store) ? (await readdir(store, { withFileTypes: true })).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => join(store, e.name)) : [];
       let found = false;
       for (const candidate of stored) {
         const theirs = await readManifest(candidate);
-        if (!theirs || theirs.version !== pkg.manifest.version || theirs.platform !== pkg.manifest.platform || theirs.backend !== pkg.manifest.backend
+        if (!theirs || theirs.id !== pkg.manifest.id || theirs.shape !== pkg.manifest.shape
+          || theirs.version !== pkg.manifest.version || theirs.platform !== pkg.manifest.platform || theirs.backend !== pkg.manifest.backend
           || (theirs.variant ?? '') !== (pkg.manifest.variant ?? '') || (theirs.build_id ?? '') !== (pkg.manifest.build_id ?? '')) continue;
         if (await packageIsWhole(candidate, pkg.manifest, { deep: true })) { found = true; break; }
       }

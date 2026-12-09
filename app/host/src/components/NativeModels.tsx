@@ -37,6 +37,7 @@ import { commitWarning } from '../lib/commit-warning';
 import { nativeCatalogModels, catalogVersionLabel, type CatalogVersion, fetchesPictures, hasKvChoice, HY4_FAMILY, LING_FAMILY, isNativeStrataFamily } from '../lib/native-catalog';
 import { QWEN4_FAMILY, qwen4Contexts, qwen4LoopReady, qwen4MtpReady, qwen4KvPick, isQwen4GgufBuild, qwen4RamReserveHint } from '../lib/qwen4';
 import { VersionMemoryTooltip } from './VersionMemoryTooltip';
+import { ALESHA_REUSED_MODEL, preferredAleshaSelection } from '../lib/alesha-preferred-model';
 export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine }: {
     onOtherModels: () => void;
     onImport?: () => void;
@@ -55,6 +56,23 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const presetPending = useRef(false), visionPicks = useRef(new Map<string, string>());   // Read pictures per version: what the person set, or what the version opened with; later reports of the host never overwrite it
     const [deleting, setDeleting] = useState<string | null>(null);
     const families = nativeCatalogModels(native?.catalog?.families ?? [], native?.installed?.models);
+    const selectionNow = useRef({ family, size, native, families });
+    selectionNow.current = { family, size, native, families };
+    const reusedReady = !!native?.installed?.models.some(m => m.model === ALESHA_REUSED_MODEL && m.ready);
+    const hasNativeInstance = !!native?.instances.some(i => ['ready', 'loading', 'unloading'].includes(i.status));
+    const [reuseLookupDone, setReuseLookupDone] = useState(false);
+    useEffect(() => {
+        if (!native?.available || !reusedReady || hasNativeInstance || family || size) return;
+        const abort = new AbortController();
+        void fetch('/api/native/auto-load', { signal: abort.signal }).then(r => r.ok ? r.json() : null).then(saved => {
+            if (abort.signal.aborted) return;
+            const now = selectionNow.current;
+            const choice = preferredAleshaSelection(saved?.lastLoaded?.model, { family: now.family, size: now.size,
+                instances: now.native?.instances ?? [], installed: now.native?.installed?.models ?? [], families: now.families });
+            if (choice) { setFamily(choice.family); setSize(choice.size); }
+        }).catch(() => undefined).finally(() => { if (!abort.signal.aborted) setReuseLookupDone(true); });
+        return () => abort.abort();
+    }, [native?.available, reusedReady, hasNativeInstance, family, size]);
     const selectedFamily = families.find(f => f.family === family || f.sizes.some(size => size.sourceFamily === family)) ?? families[0], selectedSize = selectedFamily?.sizes.find(s => s.id === size) ?? selectedFamily?.sizes[0];
     const isHy4Selected = isNativeStrataFamily(selectedFamily?.family);        // Hy4-Flash, Inkling-2-Mini or Ling-3.2-Air: a native program, none of the Flash-Next options
     const isLingSelected = selectedFamily?.family === LING_FAMILY, ling = isLingSelected ? selectedSize?.ling32 ?? null : null;
@@ -154,14 +172,14 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const draftingWords: Record<string, string> = { auto: 'Auto (recommended)', mtp: 'MTP', dflash2: 'DFlash2', off: 'Off' };
     const values = useMemo(() => ({ family: selectedSize?.sourceFamily, model: selectedSize?.model, context, vision: selectedSize?.images ? vision : 'no', kv, low_ram: lowRam, resourceProfile, ...(cardsGpus.length > 1 ? { gpus: cardsGpus.join(',') } : cardsGpus.length === 1 ? { gpu: cardsGpus[0] } : {}), ...(roleCards.length > 1 && roles && (customRoles || savedDiffers) ? { gpuRoles: effectiveRoles } : {}), loadAfter: true, multiple: expert && multiple, ...(q4Own ? { kv: q4Kv } : {}) }), [selectedSize?.sourceFamily, selectedSize?.model, context, vision, kv, q4Own, q4Kv, lowRam, resourceProfile, cardsGpus.join(','), roles, customRoles, savedDiffers, expert, multiple]);
     const downloadValues = { ...values, ...(draftingChoices ? { drafting } : {}), ...((isLingSelected || (isQ4Selected && qwen4MtpReady(selectedSize?.model, undefined, selectedSize?.qwen4?.backend))) && lingMtp !== 'auto' ? { mtp: lingMtp } : {}), ...(q4LoopReady && q4Loop === 'on' ? { loop: 'on' } : {}), ...(isLingSelected && lingSkip === 'medium' ? { ling_skip: lingSkip } : {}), vision: selectedSize?.images && vision !== 'no' ? 'yes' : 'no', loadVision: selectedSize?.images ? vision : 'no', ...(noReader ? { visionUnavailable: true } : {}), ...(contextPicked ? { contextChosen: true } : {}) };
-    useEffect(() => { if (!native?.catalog || family)
+    useEffect(() => { if (!native?.catalog || family || (reusedReady && !hasNativeInstance && !size && !reuseLookupDone))
         return; const current = native.instances.find(i => i.id === native.defaultId); const rec = native.catalog.recommendation ?? { family: null, model: null }; const loadedFamily = families.find(f => f.sizes.some(s => s.id === current?.model)); const have = new Set((native.installed?.models ?? []).filter(m => m.ready).map(m => m.model)); const installedFamily = families.find(f => f.sizes.some(s => have.has(s.id))); const diskFamily = families.find(f => f.sizes.some(s => s.files_on_disk)); const f = loadedFamily ?? installedFamily ?? diskFamily ?? families.find(f => f.family === rec.family || f.sizes.some(s => s.sourceFamily === rec.family)) ?? families[0]; if (f) {
         setFamily(f.family);
         const first = f.sizes.find(s => s.id === current?.model) ?? f.sizes.find(s => have.has(s.id)) ?? f.sizes.find(s => s.files_on_disk) ?? f.sizes.find(s => s.model === rec.model) ?? f.sizes[0];
         setSize(first?.id ?? '');
         // 128K for every configuration (the engine's own recommendation is not what the app opens with).
         setContext(defaultContext(native.catalog.contexts));
-    } }, [native?.catalog]);
+    } }, [native?.catalog, reuseLookupDone]);
     // The version that is selected: a model already on this PC shows the settings it was prepared with (so loading it never asks to download);
     // a model that is not yet downloaded starts with Read pictures ON (owner rule: pictures on by default). This runs when the SELECTION or the
     // installed settings change, not when the page opens again: coming back from another tab keeps what was chosen.

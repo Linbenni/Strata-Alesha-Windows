@@ -627,6 +627,9 @@ pub(crate) fn sweep_stale_temp_updates(temp_dir: &Path, now: std::time::SystemTi
 /// Open the bridge on a free loopback port. Returns None if the listener cannot be bound (the app then simply has no
 /// in-app update; the Terminal's `strata update --app` still works).
 pub fn start(app: &AppHandle, token: String, host_port: u16) -> Option<Bridge> {
+    // This build has its own identity and is distributed as an independent artifact.
+    // An upstream installer must never replace it through the shell bridge.
+    if std::env::var("STRATA_ALESHA_FORK").ok().as_deref() == Some("1") { return None; }
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
     let progress = Arc::new(Mutex::new(Progress::default()));
